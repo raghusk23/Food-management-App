@@ -8,6 +8,17 @@ export const MEAL_LABELS: Record<MealType, string> = {
   dinner: 'Dinner',
 };
 
+export type DietPreference = 'veg' | 'non_veg' | 'eggetarian' | 'jain';
+
+export const DIET_PREFERENCES: DietPreference[] = ['veg', 'non_veg', 'eggetarian', 'jain'];
+
+export const DIET_LABELS: Record<DietPreference, string> = {
+  veg: 'Pure Veg',
+  non_veg: 'Veg + Non-Veg',
+  eggetarian: 'Eggetarian',
+  jain: 'Jain (No Onion/Garlic)',
+};
+
 export const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 export const SHORT_DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 export const SHORT_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
@@ -70,6 +81,14 @@ export interface BuildingCount {
 export interface MealCountSummary {
   total: number;
   byBuilding: BuildingCount[];
+  byDiet?: Record<DietPreference, number>;
+}
+
+export interface CutoffCountdown {
+  locked: boolean;
+  remainingMinutes: number;
+  urgent: boolean;
+  label: string;
 }
 
 export interface PgDailyCounts {
@@ -216,6 +235,46 @@ export function formatCutoffLabel(mealType: MealType, cutoffs: CutoffConfig = DE
 }
 
 /**
+ * Returns live IST cut-off countdown status for UI urgency badges.
+ */
+export function getCutoffCountdown(
+  mealDate: string,
+  mealType: MealType,
+  cutoffs: CutoffConfig = DEFAULT_CUTOFFS,
+  now: Date = new Date(),
+): CutoffCountdown {
+  const cutoffMs = getCutoffInstantMs(mealDate, mealType, cutoffs);
+  const diffMs = cutoffMs - now.getTime();
+  if (diffMs <= 0) {
+    return {
+      locked: true,
+      remainingMinutes: 0,
+      urgent: false,
+      label: 'Locked',
+    };
+  }
+  const totalMinutes = Math.max(1, Math.ceil(diffMs / 60_000));
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  let label = '';
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24);
+    const remH = hours % 24;
+    label = remH > 0 ? `Closes in ${days}d ${remH}h` : `Closes in ${days}d`;
+  } else if (hours > 0) {
+    label = mins > 0 ? `Closes in ${hours}h ${mins}m` : `Closes in ${hours}h`;
+  } else {
+    label = `Closes in ${mins}m`;
+  }
+  return {
+    locked: false,
+    remainingMinutes: totalMinutes,
+    urgent: totalMinutes <= 90,
+    label,
+  };
+}
+
+/**
  * Evaluates a renter's meal status using the strict priority order:
  * 1. Away dates (pauses all meals)
  * 2. Single-day override (single-day opt-in overrides monthly opt-out)
@@ -283,6 +342,14 @@ export interface CountableRenter {
   buildingId: number;
   status: string;
   archivedAt: Date | string | null;
+  dietPreference?: string | null;
+}
+
+export function normalizeDietPreference(value?: string | null): DietPreference {
+  if (value === 'non_veg' || value === 'eggetarian' || value === 'jain' || value === 'veg') {
+    return value;
+  }
+  return 'veg';
 }
 
 function isActiveOnDateIST(archivedAt: Date | string | null, targetDate: string): boolean {
@@ -334,6 +401,12 @@ export function computePgMealCounts(params: {
     for (const b of activeBuildings) {
       buildingTotals.set(b.id, 0);
     }
+    const dietTotals: Record<DietPreference, number> = {
+      veg: 0,
+      non_veg: 0,
+      eggetarian: 0,
+      jain: 0,
+    };
 
     let total = 0;
     for (const r of eligibleRenters) {
@@ -347,6 +420,8 @@ export function computePgMealCounts(params: {
       if (status.optedIn) {
         total += 1;
         buildingTotals.set(r.buildingId, (buildingTotals.get(r.buildingId) ?? 0) + 1);
+        const diet = normalizeDietPreference(r.dietPreference);
+        dietTotals[diet] += 1;
       }
     }
 
@@ -357,6 +432,7 @@ export function computePgMealCounts(params: {
         buildingName: b.name,
         count: buildingTotals.get(b.id) ?? 0,
       })),
+      byDiet: dietTotals,
     };
   }
 

@@ -3,6 +3,7 @@ import {
   computePgMealCounts,
   DEFAULT_CUTOFFS,
   formatWhatsAppCount,
+  getCutoffCountdown,
   isMealLocked,
   resolveMealStatus,
   type AwayRange,
@@ -198,5 +199,36 @@ describe('Headcounts Aggregation, Archiving & WhatsApp Format', () => {
       ],
     });
     expect(formatted).toBe('Dinner, 12 Dec: Total 53 (Building A: 32, Building B: 21)');
+  });
+
+  it('aggregates dietary preference counts without exposing renter identities and computes IST countdowns', () => {
+    const buildings = [{ id: 1, name: 'Building A', archivedAt: null }];
+    const renters = [
+      { id: 1, buildingId: 1, status: 'approved', archivedAt: null, dietPreference: 'veg' },
+      { id: 2, buildingId: 1, status: 'approved', archivedAt: null, dietPreference: 'non_veg' },
+      { id: 3, buildingId: 1, status: 'approved', archivedAt: null, dietPreference: 'jain' },
+      { id: 4, buildingId: 1, status: 'approved', archivedAt: null, dietPreference: 'eggetarian' },
+    ];
+    const counts = computePgMealCounts({
+      targetDate: '2026-12-12',
+      buildings,
+      renters,
+      awayByRenter: new Map(),
+      overridesByRenter: new Map(),
+      monthlyByRenter: new Map(),
+    });
+    expect(counts.meals.lunch.byDiet).toEqual({
+      veg: 1,
+      non_veg: 1,
+      eggetarian: 1,
+      jain: 1,
+    });
+
+    // 45 minutes before 2:00 PM IST dinner cut-off => urgent countdown
+    const beforeDinner = new Date('2026-12-12T07:45:00.000Z'); // 1:15 PM IST
+    const countdown = getCutoffCountdown('2026-12-12', 'dinner', DEFAULT_CUTOFFS, beforeDinner);
+    expect(countdown.locked).toBe(false);
+    expect(countdown.urgent).toBe(true);
+    expect(countdown.label).toBe('Closes in 45m');
   });
 });
