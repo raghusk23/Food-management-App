@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS public.users (
   name TEXT NOT NULL,
   phone TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT 'renter' CHECK (role IN ('admin', 'owner', 'renter')),
+  password_hash TEXT,
+  last_login_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -47,6 +49,7 @@ CREATE TABLE IF NOT EXISTS public.renters (
   phone TEXT NOT NULL,
   email TEXT NOT NULL,
   room_number TEXT NOT NULL,
+  diet_preference TEXT NOT NULL DEFAULT 'veg' CHECK (diet_preference IN ('veg', 'non_veg', 'eggetarian', 'jain')),
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
   archived_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -92,12 +95,49 @@ CREATE TABLE IF NOT EXISTS public.away_dates (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS public.kitchen_notices (
+  id SERIAL PRIMARY KEY,
+  pg_id INTEGER NOT NULL REFERENCES public.pgs(id),
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'general' CHECK (category IN ('special', 'cutoff', 'maintenance', 'general')),
+  pinned BOOLEAN NOT NULL DEFAULT FALSE,
+  archived_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.meal_feedback (
+  id SERIAL PRIMARY KEY,
+  pg_id INTEGER NOT NULL REFERENCES public.pgs(id),
+  renter_id INTEGER NOT NULL REFERENCES public.renters(id),
+  meal_date TEXT NOT NULL,
+  meal_type TEXT NOT NULL CHECK (meal_type IN ('breakfast', 'lunch', 'dinner')),
+  rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  tags TEXT NOT NULL DEFAULT '',
+  comment TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (renter_id, meal_date, meal_type)
+);
+
+CREATE TABLE IF NOT EXISTS public.audit_logs (
+  id SERIAL PRIMARY KEY,
+  actor_user_id INTEGER REFERENCES public.users(id),
+  actor_email TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id INTEGER,
+  summary TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS idx_buildings_pg_id ON public.buildings(pg_id);
 CREATE INDEX IF NOT EXISTS idx_renters_pg_id ON public.renters(pg_id);
 CREATE INDEX IF NOT EXISTS idx_renters_building_id ON public.renters(building_id);
 CREATE INDEX IF NOT EXISTS idx_menu_items_pg_day ON public.menu_items(pg_id, day_of_week, meal_type);
 CREATE INDEX IF NOT EXISTS idx_meal_overrides_renter_date ON public.meal_overrides(renter_id, meal_date);
 CREATE INDEX IF NOT EXISTS idx_away_dates_renter ON public.away_dates(renter_id, start_date, end_date);
+CREATE INDEX IF NOT EXISTS idx_kitchen_notices_pg ON public.kitchen_notices(pg_id, archived_at);
+CREATE INDEX IF NOT EXISTS idx_meal_feedback_pg_date ON public.meal_feedback(pg_id, meal_date);
 
 -- 2. Helper functions for RLS (works with Supabase auth.uid() or session current_setting)
 CREATE OR REPLACE FUNCTION public.current_app_uid()
@@ -129,6 +169,9 @@ ALTER TABLE public.menu_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.meal_overrides ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.monthly_opt_outs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.away_dates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.kitchen_notices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.meal_feedback ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 
 -- Users policies: users see own profile; admin sees all
 CREATE POLICY users_self_select ON public.users
@@ -251,6 +294,42 @@ CREATE POLICY away_dates_renter_only ON public.away_dates
       WHERE u.uid = public.current_app_uid()
     )
   );
+
+CREATE POLICY kitchen_notices_select ON public.kitchen_notices
+  FOR SELECT USING (
+    public.current_app_role() = 'admin'
+    OR pg_id IN (
+      SELECT p.id FROM public.pgs p
+      JOIN public.users u ON u.id = p.owner_user_id
+      WHERE u.uid = public.current_app_uid()
+    )
+    OR pg_id IN (
+      SELECT r.pg_id FROM public.renters r
+      JOIN public.users u ON u.id = r.user_id
+      WHERE u.uid = public.current_app_uid()
+    )
+  );
+
+CREATE POLICY kitchen_notices_owner_write ON public.kitchen_notices
+  FOR ALL USING (
+    pg_id IN (
+      SELECT p.id FROM public.pgs p
+      JOIN public.users u ON u.id = p.owner_user_id
+      WHERE u.uid = public.current_app_uid()
+    )
+  );
+
+CREATE POLICY meal_feedback_renter_only ON public.meal_feedback
+  FOR ALL USING (
+    renter_id IN (
+      SELECT r.id FROM public.renters r
+      JOIN public.users u ON u.id = r.user_id
+      WHERE u.uid = public.current_app_uid()
+    )
+  );
+
+CREATE POLICY audit_logs_admin_only ON public.audit_logs
+  FOR ALL USING (public.current_app_role() = 'admin');
 
 -- 4. Server-side privacy-preserving count function (SECURITY DEFINER)
 -- Returns ONLY aggregated counts per meal and per building + away headcount.

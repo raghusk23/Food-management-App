@@ -1,9 +1,17 @@
 import type { Request, Response, NextFunction } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
+import { isLocalSessionToken, verifySessionToken } from '../lib/sessionToken.ts';
+
+export interface AuthIdentity {
+  uid: string;
+  email?: string;
+  name?: string;
+}
 
 export interface AuthRequest extends Request {
-  user?: DecodedIdToken;
+  user?: AuthIdentity | DecodedIdToken;
+  authSource?: 'firebase' | 'local';
 }
 
 export const requireAuth = async (
@@ -23,8 +31,25 @@ export const requireAuth = async (
     return;
   }
 
+  if (isLocalSessionToken(token)) {
+    const decoded = verifySessionToken(token);
+    if (!decoded) {
+      res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
+      return;
+    }
+    req.user = {
+      uid: decoded.uid,
+      email: decoded.email,
+      name: decoded.name,
+    };
+    req.authSource = 'local';
+    next();
+    return;
+  }
+
   try {
     req.user = await adminAuth.verifyIdToken(token);
+    req.authSource = 'firebase';
     next();
     return;
   } catch (error) {

@@ -16,6 +16,8 @@ export const users = pgTable('users', {
   name: text('name').notNull(),
   phone: text('phone').notNull().default(''),
   role: text('role').notNull().default('renter'), // 'admin' | 'owner' | 'renter'
+  passwordHash: text('password_hash'),
+  lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -58,6 +60,7 @@ export const renters = pgTable(
     phone: text('phone').notNull(),
     email: text('email').notNull(),
     roomNumber: text('room_number').notNull(),
+    dietPreference: text('diet_preference').notNull().default('veg'), // 'veg' | 'non_veg' | 'eggetarian' | 'jain'
     status: text('status').notNull().default('pending'), // 'pending' | 'approved' | 'rejected'
     archivedAt: timestamp('archived_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -126,6 +129,56 @@ export const awayDates = pgTable('away_dates', {
     .notNull(),
   startDate: text('start_date').notNull(), // YYYY-MM-DD inclusive
   endDate: text('end_date').notNull(), // YYYY-MM-DD inclusive
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const kitchenNotices = pgTable('kitchen_notices', {
+  id: serial('id').primaryKey(),
+  pgId: integer('pg_id')
+    .references(() => pgs.id)
+    .notNull(),
+  title: text('title').notNull(),
+  message: text('message').notNull(),
+  category: text('category').notNull().default('general'), // 'special' | 'cutoff' | 'maintenance' | 'general'
+  pinned: boolean('pinned').notNull().default(false),
+  archivedAt: timestamp('archived_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const mealFeedback = pgTable(
+  'meal_feedback',
+  {
+    id: serial('id').primaryKey(),
+    pgId: integer('pg_id')
+      .references(() => pgs.id)
+      .notNull(),
+    renterId: integer('renter_id')
+      .references(() => renters.id)
+      .notNull(),
+    mealDate: text('meal_date').notNull(),
+    mealType: text('meal_type').notNull(), // 'breakfast' | 'lunch' | 'dinner'
+    rating: integer('rating').notNull(), // 1..5
+    tags: text('tags').notNull().default(''),
+    comment: text('comment').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('meal_feedback_renter_date_meal_idx').on(
+      table.renterId,
+      table.mealDate,
+      table.mealType,
+    ),
+  ],
+);
+
+export const auditLogs = pgTable('audit_logs', {
+  id: serial('id').primaryKey(),
+  actorUserId: integer('actor_user_id').references(() => users.id),
+  actorEmail: text('actor_email').notNull(),
+  action: text('action').notNull(),
+  targetType: text('target_type').notNull(),
+  targetId: integer('target_id'),
+  summary: text('summary').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 

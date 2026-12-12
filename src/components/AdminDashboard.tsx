@@ -1,17 +1,33 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Archive, Building2, Check, Copy, Edit3, Plus, RotateCcw, Users, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  Archive,
+  Building2,
+  Check,
+  ChefHat,
+  Clock,
+  Copy,
+  Edit3,
+  Plus,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  Users,
+  X,
+} from 'lucide-react';
 import { authFetch } from '../lib/firebase.ts';
-import type { AdminPgItem } from '../types/app.ts';
+import type { AdminAuditLogItem, AdminOverviewPayload, AdminPgItem } from '../types/app.ts';
 
 interface AdminDashboardProps {
   onOpenOwnerPreview?: (pgId: number) => void;
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenOwnerPreview }) => {
-  const [pgs, setPgs] = useState<AdminPgItem[]>([]);
+  const [overview, setOverview] = useState<AdminOverviewPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -24,6 +40,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenOwnerPrevi
     ownerName: '',
     ownerEmail: '',
     ownerPhone: '',
+    ownerPassword: '',
   });
 
   const loadPgs = useCallback(async () => {
@@ -33,7 +50,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenOwnerPrevi
       const res = await authFetch('/api/admin/pgs');
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not load PGs.');
-      setPgs(data.pgs ?? []);
+      setOverview(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load PGs.');
     } finally {
@@ -53,6 +70,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenOwnerPrevi
       ownerName: '',
       ownerEmail: '',
       ownerPhone: '',
+      ownerPassword: '',
     });
     setShowCreateForm(true);
   };
@@ -66,6 +84,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenOwnerPrevi
       ownerName: pg.owner?.name ?? '',
       ownerEmail: pg.owner?.email ?? '',
       ownerPhone: pg.owner?.phone ?? '',
+      ownerPassword: '',
     });
   };
 
@@ -132,52 +151,129 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenOwnerPrevi
     window.setTimeout(() => setCopiedId(null), 2000);
   };
 
-  const visiblePgs = pgs.filter((p) => (showArchived ? !!p.archivedAt : !p.archivedAt));
+  const pgs = overview?.pgs ?? [];
+  const summary = overview?.summary;
+  const auditLogs: AdminAuditLogItem[] = overview?.auditLogs ?? [];
+
+  const visiblePgs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return pgs.filter((p) => {
+      const matchArchive = showArchived ? !!p.archivedAt : !p.archivedAt;
+      if (!matchArchive) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.city.toLowerCase().includes(q) ||
+        (p.owner?.name ?? '').toLowerCase().includes(q) ||
+        (p.owner?.email ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [pgs, showArchived, searchQuery]);
+
   const activeCount = pgs.filter((p) => !p.archivedAt).length;
   const archivedCount = pgs.filter((p) => !!p.archivedAt).length;
 
   return (
-    <div className="space-y-6 pb-10">
+    <div className="space-y-6 pb-12">
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>PG Network Administration</span>
+          </div>
+          <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
             PG Properties &amp; Owners
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Add PGs, provision owner email logins, and archive closed properties without altering past meal records.
+            Onboard PGs, provision owner logins (Google &amp; password), monitor live meal volumes, and archive closed properties safely.
           </p>
         </div>
 
         <button
           type="button"
           onClick={openCreate}
-          className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Plus className="h-4 w-4" />
           Add PG &amp; Owner
         </button>
       </div>
 
-      {/* Filter Bar */}
-      <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 w-fit">
-        <button
-          type="button"
-          onClick={() => setShowArchived(false)}
-          className={`min-h-[40px] rounded-lg px-4 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-            !showArchived ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          Active PGs ({activeCount})
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowArchived(true)}
-          className={`min-h-[40px] rounded-lg px-4 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-            showArchived ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          Archived ({archivedCount})
-        </button>
+      {/* Network Executive KPI Strip */}
+      {summary && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-xs">
+            <p className="text-xs font-medium text-slate-500">Active PGs</p>
+            <p className="mt-1 text-2xl font-extrabold font-mono tabular-nums text-slate-900">
+              {summary.totalActivePgs}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              {summary.totalActiveBuildings} active buildings
+            </p>
+          </div>
+          <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-xs">
+            <p className="text-xs font-medium text-slate-500">Approved Renters</p>
+            <p className="mt-1 text-2xl font-extrabold font-mono tabular-nums text-slate-900">
+              {summary.totalActiveRenters}
+            </p>
+            <p className="mt-1 text-[11px] text-amber-700 font-medium">
+              {summary.totalPendingApprovals} pending approvals
+            </p>
+          </div>
+          <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-xs">
+            <p className="text-xs font-medium text-slate-500">Meals Today (IST)</p>
+            <p className="mt-1 text-2xl font-extrabold font-mono tabular-nums text-emerald-700">
+              {summary.totalMealsToday}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              Across all active kitchens
+            </p>
+          </div>
+          <div className="rounded-2xl bg-white border border-slate-200 p-4 shadow-xs">
+            <p className="text-xs font-medium text-slate-500">Archived Records</p>
+            <p className="mt-1 text-2xl font-extrabold font-mono tabular-nums text-slate-700">
+              {summary.totalArchivedPgs}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              Historical counts preserved
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Filter & Search Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 w-fit">
+          <button
+            type="button"
+            onClick={() => setShowArchived(false)}
+            className={`min-h-[40px] rounded-lg px-4 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              !showArchived ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Active PGs ({activeCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowArchived(true)}
+            className={`min-h-[40px] rounded-lg px-4 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              showArchived ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Archived ({archivedCount})
+          </button>
+        </div>
+
+        <div className="relative w-full sm:w-72">
+          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search PG, city, or owner..."
+            className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+          />
+        </div>
       </div>
 
       {error && (
@@ -190,7 +286,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenOwnerPrevi
       {(showCreateForm || editingPg) && (
         <form
           onSubmit={editingPg ? handleEditSubmit : handleCreateSubmit}
-          className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4"
+          className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4 shadow-sm"
         >
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-bold text-slate-900">
@@ -254,7 +350,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenOwnerPrevi
                 className="w-full min-h-[44px] rounded-xl border border-slate-200 px-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
               />
             </div>
-            <div className="sm:col-span-2">
+            <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Owner Phone</label>
               <input
                 type="tel"
@@ -262,13 +358,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenOwnerPrevi
                 value={formState.ownerPhone}
                 onChange={(e) => setFormState((s) => ({ ...s, ownerPhone: e.target.value }))}
                 placeholder="+91 98450 00000"
-                className="w-full sm:max-w-xs min-h-[44px] rounded-xl border border-slate-200 px-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className="w-full min-h-[44px] rounded-xl border border-slate-200 px-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
               />
-              <p className="mt-1.5 text-xs text-slate-500">
-                When this owner signs in with Google using the email above, their PG owner dashboard opens automatically.
-              </p>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {editingPg ? 'Reset Owner Password (optional)' : 'Owner Password (optional)'}
+              </label>
+              <input
+                type="password"
+                minLength={6}
+                value={formState.ownerPassword}
+                onChange={(e) => setFormState((s) => ({ ...s, ownerPassword: e.target.value }))}
+                placeholder="Min 6 chars (or Google Sign-In only)"
+                className="w-full min-h-[44px] rounded-xl border border-slate-200 px-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
             </div>
           </div>
+
+          <p className="text-xs text-slate-500">
+            The PG owner can sign in via the <strong>User Login</strong> panel using either Google Sign-In with this email or the password set above.
+          </p>
 
           <div className="flex items-center justify-end gap-3 pt-2">
             <button
@@ -296,13 +406,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenOwnerPrevi
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {[1, 2].map((n) => (
-            <div key={n} className="h-44 rounded-2xl bg-white border border-slate-200 animate-pulse p-5" />
+            <div key={n} className="h-52 rounded-2xl bg-white border border-slate-200 animate-pulse p-5" />
           ))}
         </div>
       ) : visiblePgs.length === 0 ? (
         <div className="rounded-2xl bg-white border border-slate-200 p-10 text-center">
           <p className="text-sm font-semibold text-slate-900">
-            {showArchived ? 'No archived PGs' : 'No active PGs yet'}
+            {searchQuery
+              ? 'No PGs match your search'
+              : showArchived
+                ? 'No archived PGs'
+                : 'No active PGs yet'}
           </p>
           <p className="mt-1 text-xs text-slate-500">
             {showArchived
@@ -315,7 +429,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenOwnerPrevi
           {visiblePgs.map((pg) => (
             <article
               key={pg.id}
-              className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col justify-between gap-4"
+              className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col justify-between gap-4 shadow-xs"
             >
               <div>
                 <div className="flex items-start justify-between gap-3">
@@ -360,7 +474,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenOwnerPrevi
                       <span className="font-semibold text-slate-800">Phone:</span> {pg.owner.phone}
                     </p>
                   )}
-                  <div className="flex items-center gap-4 pt-1 text-slate-700 font-medium tabular-nums">
+                  <div className="flex flex-wrap items-center gap-4 pt-1 text-slate-700 font-medium tabular-nums">
                     <span className="inline-flex items-center gap-1.5">
                       <Building2 className="h-3.5 w-3.5 text-slate-400" />
                       {pg.activeBuildings} buildings
@@ -369,8 +483,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenOwnerPrevi
                       <Users className="h-3.5 w-3.5 text-slate-400" />
                       {pg.activeRenters} active renters
                     </span>
+                    {pg.pendingRenters > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 border border-amber-200">
+                        {pg.pendingRenters} pending
+                      </span>
+                    )}
                   </div>
                 </div>
+
+                {/* Live Today's Meal Pulse */}
+                {pg.todayMeals && !pg.archivedAt && (
+                  <div className="mt-3 rounded-xl bg-slate-50 border border-slate-200/70 px-3 py-2.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                      <ChefHat className="h-3.5 w-3.5 text-emerald-600" />
+                      Today:
+                    </span>
+                    <div className="flex items-center gap-3 font-mono tabular-nums text-slate-800">
+                      <span>B {pg.todayMeals.breakfast}</span>
+                      <span>L {pg.todayMeals.lunch}</span>
+                      <span>D {pg.todayMeals.dinner}</span>
+                      <span className="text-amber-700">Away {pg.todayMeals.away}</span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
@@ -405,6 +540,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenOwnerPrevi
             </article>
           ))}
         </div>
+      )}
+
+      {/* Admin Audit Activity Feed */}
+      {auditLogs.length > 0 && (
+        <section className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <Activity className="h-4 w-4 text-emerald-600" />
+            <h2 className="text-base font-bold text-slate-900">Recent Network Activity</h2>
+          </div>
+          <ul className="divide-y divide-slate-100 text-xs">
+            {auditLogs.slice(0, 8).map((log) => (
+              <li key={log.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                <p className="text-slate-800">{log.summary}</p>
+                <span className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-400 shrink-0">
+                  <Clock className="h-3 w-3" />
+                  {log.actorEmail} · {new Date(log.createdAt).toLocaleDateString()}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   );

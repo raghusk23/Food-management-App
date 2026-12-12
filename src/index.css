@@ -28,6 +28,12 @@
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
+.bg-editorial-mesh {
+  background-image:
+    radial-gradient(at 0% 0%, rgba(16, 185, 129, 0.08) 0px, transparent 52%),
+    radial-gradient(at 100% 0%, rgba(245, 158, 11, 0.07) 0px, transparent 48%);
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.01ms !important;

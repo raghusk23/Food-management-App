@@ -1,19 +1,27 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
-import { LogIn, LogOut, ShieldCheck } from 'lucide-react';
+import { KeyRound, LogOut, ShieldCheck } from 'lucide-react';
 import {
   auth,
   authFetch,
+  getLocalSessionToken,
+  getStoredLoginPortal,
   logOut,
   setAdminPreviewContext,
+  setLocalSessionToken,
+  setStoredLoginPortal,
   signInWithGoogle,
 } from './lib/firebase.ts';
-import type { AuthUser, WorkspaceContext } from './types/app.ts';
+import type { DietPreference } from './lib/mealRules.ts';
+import type { AuthUser, LoginPortal, WorkspaceContext } from './types/app.ts';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { OwnerDashboard, type OwnerTab } from './components/OwnerDashboard.tsx';
 import { RenterDashboard, type RenterTab } from './components/RenterDashboard.tsx';
 import { InviteRegisterPage } from './components/InviteRegisterPage.tsx';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton.tsx';
+import { AuthPortalPanel } from './components/AuthPortalPanel.tsx';
+import { AccountModal } from './components/AccountModal.tsx';
+import { IstLiveClockPill, ThaliLogo } from './components/ThaliBrand.tsx';
 
 function getInviteTokenFromPath(): string | null {
   const match = window.location.pathname.match(/^\/invite\/([^/]+)/);
@@ -23,12 +31,15 @@ function getInviteTokenFromPath(): string | null {
 export default function App() {
   const [inviteToken, setInviteToken] = useState<string | null>(() => getInviteTokenFromPath());
   const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
+  const [hasLocalToken, setHasLocalToken] = useState<boolean>(() => Boolean(getLocalSessionToken()));
   const [authReady, setAuthReady] = useState(false);
+  const [activePortal, setActivePortal] = useState<LoginPortal>(() => getStoredLoginPortal());
 
   const [dbUser, setDbUser] = useState<AuthUser | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceContext | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [showAccountModal, setShowAccountModal] = useState(false);
 
   // Admin preview selector state (strictly verified on server for admin users only)
   const [previewRole, setPreviewRole] = useState<'admin' | 'owner' | 'renter'>('admin');
@@ -37,6 +48,8 @@ export default function App() {
 
   const [ownerTab, setOwnerTab] = useState<OwnerTab>('counts');
   const [renterTab, setRenterTab] = useState<RenterTab>('today');
+
+  const isAuthenticated = Boolean(fbUser || hasLocalToken);
 
   useEffect(() => {
     const onPopState = () => setInviteToken(getInviteTokenFromPath());
@@ -48,7 +61,7 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, (user) => {
       setFbUser(user);
       setAuthReady(true);
-      if (!user) {
+      if (!user && !getLocalSessionToken()) {
         setDbUser(null);
         setWorkspace(null);
       }
@@ -57,13 +70,21 @@ export default function App() {
   }, []);
 
   const loadSessionProfile = useCallback(async () => {
-    if (!fbUser) return;
+    if (!fbUser && !getLocalSessionToken()) return;
     setProfileLoading(true);
     setAuthError(null);
     try {
       const res = await authFetch('/api/me');
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Could not load session.');
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          await logOut();
+          setHasLocalToken(false);
+          setDbUser(null);
+          setWorkspace(null);
+        }
+        throw new Error(json.error || 'Could not load session.');
+      }
       setDbUser(json.user);
       setWorkspace(json.workspace);
     } catch (err) {
@@ -74,18 +95,84 @@ export default function App() {
   }, [fbUser]);
 
   useEffect(() => {
-    if (fbUser && !inviteToken) {
+    if ((fbUser || hasLocalToken) && !inviteToken) {
       loadSessionProfile();
     }
-  }, [fbUser, inviteToken, loadSessionProfile]);
+  }, [fbUser, hasLocalToken, inviteToken, loadSessionProfile]);
 
-  const handleGoogleSignIn = async () => {
+  const handleGoogleSignIn = async (portal: LoginPortal) => {
     setAuthError(null);
+    setStoredLoginPortal(portal);
+    setActivePortal(portal);
     try {
+      setLocalSessionToken(null);
+      setHasLocalToken(false);
       await signInWithGoogle();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Google sign-in cancelled.';
       setAuthError(message);
+    }
+  };
+
+  const handlePasswordLogin = async (params: {
+    email: string;
+    password: string;
+    portal: LoginPortal;
+  }) => {
+    setAuthError(null);
+    setStoredLoginPortal(params.portal);
+    setActivePortal(params.portal);
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || 'Invalid email or password.');
+      }
+      setLocalSessionToken(json.token);
+      setHasLocalToken(true);
+      setDbUser(json.user);
+      setWorkspace(json.workspace);
+      setPreviewRole(json.workspace?.effectiveRole ?? 'admin');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Sign-in failed.');
+    }
+  };
+
+  const handleRegisterUser = async (params: {
+    name: string;
+    email: string;
+    phone: string;
+    password: string;
+    inviteToken?: string;
+    buildingId?: number;
+    roomNumber?: string;
+    dietPreference?: DietPreference;
+  }): Promise<string | null> => {
+    setAuthError(null);
+    setStoredLoginPortal('user');
+    setActivePortal('user');
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || 'Could not create account.');
+      }
+      setLocalSessionToken(json.token);
+      setHasLocalToken(true);
+      setDbUser(json.user);
+      setWorkspace(json.workspace);
+      return json.message ?? 'Account created.';
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Registration failed.');
+      return null;
     }
   };
 
@@ -94,6 +181,10 @@ export default function App() {
     setPreviewRole('admin');
     setPreviewPgId(null);
     setPreviewRenterId(null);
+    setHasLocalToken(false);
+    setDbUser(null);
+    setWorkspace(null);
+    setShowAccountModal(false);
     await logOut();
   };
 
@@ -122,23 +213,24 @@ export default function App() {
   const effectiveRole = workspace?.effectiveRole ?? dbUser?.role ?? null;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen bg-slate-50 bg-editorial-mesh text-slate-900">
       {/* Strict 3-Zone Top Bar */}
-      <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200">
-        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-8 px-4 sm:px-6">
+      <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/90">
+        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6">
           <a
             href="/"
             onClick={(e) => {
               e.preventDefault();
               exitInviteLink();
             }}
-            className="text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2.5 text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
-            ThaliCount
+            <ThaliLogo size={30} />
+            <span>ThaliCount</span>
           </a>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
-            {effectiveRole === 'owner' && !inviteToken && (
+            {effectiveRole === 'owner' && isAuthenticated && !inviteToken && (
               <>
                 <button
                   type="button"
@@ -147,7 +239,7 @@ export default function App() {
                     ownerTab === 'counts' ? 'text-slate-900 font-semibold' : ''
                   }`}
                 >
-                  Counts
+                  Counts &amp; Forecast
                 </button>
                 <button
                   type="button"
@@ -156,7 +248,7 @@ export default function App() {
                     ownerTab === 'menu' ? 'text-slate-900 font-semibold' : ''
                   }`}
                 >
-                  Menu &amp; Cut-offs
+                  Menu, Notices &amp; Cut-offs
                 </button>
                 <button
                   type="button"
@@ -165,11 +257,11 @@ export default function App() {
                     ownerTab === 'renters' ? 'text-slate-900 font-semibold' : ''
                   }`}
                 >
-                  Renters
+                  Renters &amp; Buildings
                 </button>
               </>
             )}
-            {effectiveRole === 'renter' && !inviteToken && (
+            {effectiveRole === 'renter' && isAuthenticated && !inviteToken && (
               <>
                 <button
                   type="button"
@@ -178,7 +270,7 @@ export default function App() {
                     renterTab === 'today' ? 'text-slate-900 font-semibold' : ''
                   }`}
                 >
-                  Today
+                  Today &amp; Menu
                 </button>
                 <button
                   type="button"
@@ -200,33 +292,63 @@ export default function App() {
                 </button>
               </>
             )}
-            {effectiveRole === 'admin' && !inviteToken && (
+            {effectiveRole === 'admin' && isAuthenticated && !inviteToken && (
               <span className="text-slate-900 font-semibold whitespace-nowrap shrink-0">
-                PG Properties
+                Admin Control Center
               </span>
             )}
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <IstLiveClockPill />
             <PWAInstallButton />
-            {fbUser ? (
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="inline-flex items-center gap-1.5 min-h-[40px] rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                Sign out
-              </button>
+            {isAuthenticated && dbUser ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowAccountModal(true)}
+                  className="hidden sm:inline-flex items-center gap-1.5 min-h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Account & Password Security"
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>{dbUser.name.split(' ')[0]}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sign out
+                </button>
+              </>
             ) : (
-              <button
-                type="button"
-                onClick={handleGoogleSignIn}
-                className="inline-flex items-center gap-1.5 min-h-[40px] rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <LogIn className="h-3.5 w-3.5" />
-                Sign in
-              </button>
+              !inviteToken && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setActivePortal('user')}
+                    className={`min-h-[38px] rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      activePortal === 'user'
+                        ? 'bg-emerald-600 text-white'
+                        : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    User Login
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActivePortal('admin')}
+                    className={`min-h-[38px] rounded-lg px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      activePortal === 'admin'
+                        ? 'bg-indigo-600 text-white'
+                        : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    Admin Login
+                  </button>
+                </div>
+              )
             )}
           </div>
         </div>
@@ -241,90 +363,38 @@ export default function App() {
             <div className="h-8 w-8 rounded-full border-2 border-emerald-600 border-t-transparent animate-spin" />
             <p className="text-sm text-slate-500">Loading your PG kitchen workspace...</p>
           </div>
-        ) : !fbUser ? (
-          /* Clean Mobile-First + Desktop Split Sign-In Landing */
-          <div className="py-6 sm:py-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-7 space-y-5">
-              <p className="text-xs font-semibold text-emerald-700">
-                India PG Food Management · Asia/Kolkata (IST)
-              </p>
-              <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-slate-900 leading-[1.12]">
-                Cook the right quantity every single meal.
-              </h1>
-              <p className="text-base text-slate-600 max-w-xl leading-relaxed">
-                Renters opt out before cut-off times in two taps. PG owners get clean building-wise headcounts ready for WhatsApp—while keeping individual skips and away dates completely private.
-              </p>
-
-              <div className="flex flex-wrap items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={handleGoogleSignIn}
-                  className="inline-flex items-center justify-center gap-2 min-h-[48px] rounded-xl bg-emerald-600 px-6 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors cursor-pointer"
-                >
-                  <LogIn className="h-4 w-4" />
-                  Sign in with Google
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openInviteLink('saffron-koramangala-2026')}
-                  className="inline-flex items-center justify-center min-h-[48px] rounded-xl border border-slate-200 bg-white px-5 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
-                >
-                  Try Renter Invite Form
-                </button>
-              </div>
-
-              {authError && (
-                <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 max-w-lg">
-                  {authError}
-                </div>
-              )}
-            </div>
-
-            <div className="lg:col-span-5 rounded-2xl bg-white border border-slate-200 p-6 space-y-5">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">Built for PG kitchens across India</h2>
-                <p className="mt-1 text-xs text-slate-500">
-                  Seeded with Saffron Residency PG (2 buildings, 10 renters, full 7-day Indian menu).
-                </p>
-              </div>
-
-              <div className="divide-y divide-slate-100 text-sm">
-                <div className="py-3">
-                  <p className="font-semibold text-slate-900">Default IST Cut-offs</p>
-                  <p className="mt-0.5 text-xs text-slate-600">
-                    Breakfast 9 PM previous day · Lunch 8 AM · Dinner 2 PM · Enforced on the server.
-                  </p>
-                </div>
-                <div className="py-3">
-                  <p className="font-semibold text-slate-900">Clear Priority Order</p>
-                  <p className="mt-0.5 text-xs text-slate-600">
-                    Away dates → Single-day choice (overrides monthly) → Monthly opt-out → Default opted in.
-                  </p>
-                </div>
-                <div className="py-3">
-                  <p className="font-semibold text-slate-900">Privacy by Design</p>
-                  <p className="mt-0.5 text-xs text-slate-600">
-                    Owners see building-wise counts and away totals only—never who skipped a meal or who is away.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
+        ) : !isAuthenticated ? (
+          <AuthPortalPanel
+            activePortal={activePortal}
+            onPortalChange={(portal) => {
+              setActivePortal(portal);
+              setStoredLoginPortal(portal);
+            }}
+            onGoogleLogin={handleGoogleSignIn}
+            onPasswordLogin={handlePasswordLogin}
+            onRegisterUser={handleRegisterUser}
+            onOpenInviteLink={openInviteLink}
+            authError={authError}
+            clearError={() => setAuthError(null)}
+          />
         ) : (
           <div className="space-y-5">
             {authError && (
-              <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+              >
                 {authError}
               </div>
             )}
 
             {/* Admin Workspace Role Switcher Toolbar (Below Top Header — Never in <header>) */}
             {dbUser?.role === 'admin' && workspace?.previewOptions && (
-              <div className="rounded-2xl bg-white border border-slate-200 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="rounded-2xl bg-white border border-slate-200 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
                 <div className="flex items-center gap-2 text-xs text-slate-600">
                   <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
                   <span>
-                    Signed in as Admin ({dbUser.email}) · Switch screen view:
+                    Signed in as Admin ({dbUser.email}) · Switch workspace view:
                   </span>
                 </div>
 
@@ -350,7 +420,9 @@ export default function App() {
                     <select
                       aria-label="Select PG to preview"
                       value={workspace.ownerPgId ?? workspace.previewOptions.pgs[0].id}
-                      onChange={(e) => applyAdminPreview('owner', Number(e.target.value), previewRenterId)}
+                      onChange={(e) =>
+                        applyAdminPreview('owner', Number(e.target.value), previewRenterId)
+                      }
                       className="min-h-[38px] rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800"
                     >
                       {workspace.previewOptions.pgs.map((pg) => (
@@ -365,7 +437,9 @@ export default function App() {
                     <select
                       aria-label="Select renter to preview"
                       value={workspace.renterId ?? workspace.previewOptions.renters[0].id}
-                      onChange={(e) => applyAdminPreview('renter', previewPgId, Number(e.target.value))}
+                      onChange={(e) =>
+                        applyAdminPreview('renter', previewPgId, Number(e.target.value))
+                      }
                       className="min-h-[38px] rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800"
                     >
                       {workspace.previewOptions.renters.map((r) => (
@@ -403,6 +477,14 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {showAccountModal && dbUser && (
+        <AccountModal
+          user={dbUser}
+          onClose={() => setShowAccountModal(false)}
+          onPasswordUpdated={() => loadSessionProfile()}
+        />
+      )}
 
       <OfflineIndicator />
     </div>
