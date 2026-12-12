@@ -1,0 +1,6 @@
+{
+  "name": "ThaliCount",
+  "description": "Mobile-first PG food management PWA for India. Lets renters opt out of meals before IST cut-offs so PG owners cook the right quantity with privacy-preserving kitchen counts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
